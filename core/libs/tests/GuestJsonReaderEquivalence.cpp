@@ -1,9 +1,11 @@
 #include "prx/libSceJson2/include/Api.hpp"
 #include "JsonTestAllocator.hpp"
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <cstdio>
@@ -55,11 +57,33 @@ static void Check(Value& value, unsigned index) {
     }
 }
 
+static void CheckFile(const std::string& path, std::optional<std::string_view> text, unsigned expected, unsigned index = 0) {
+    if (text) {
+        auto* file = std::fopen(path.c_str(), "wbx");
+        Require(file != nullptr);
+        const auto written = std::fwrite(text->data(), 1, text->size(), file);
+        const auto closed = std::fclose(file);
+        if (written != text->size() || closed != 0) {
+            std::remove(path.c_str());
+            Require(false);
+        }
+    }
+    Value value{};
+    _ZN3sce4Json5ValueC1Ev(&value);
+    const auto status = static_cast<unsigned>(_ZN3sce4Json6Parser5parseERNS0_5ValueEPKc(&value, path.c_str()));
+    if (text) Require(std::remove(path.c_str()) == 0);
+    if (status != expected) std::fprintf(stderr, "file=%s parse status=0x%x expected=0x%x\n", path.c_str(), status, expected);
+    Require(status == expected);
+    if (!status) Check(value, index);
+    _ZN3sce4Json5ValueD1Ev(&value);
+}
+
 int main() {
     JsonTest::Allocator allocator;
     InitParameter2 parameters{};
     _ZN3sce4Json14InitParameter2C1Ev(&parameters);
     _ZN3sce4Json14InitParameter212setAllocatorEPNS0_12MemAllocatorEPv(&parameters, &allocator, nullptr);
+    _ZN3sce4Json14InitParameter217setFileBufferSizeEm(&parameters, 7);
     std::uint8_t initializer = 0;
     _ZN3sce4Json11InitializerC1Ev(&initializer);
     Require(_ZN3sce4Json11Initializer10initializeEPKNS0_14InitParameter2E(&initializer, &parameters) == 0);
@@ -79,6 +103,14 @@ int main() {
             _ZN3sce4Json5ValueD1Ev(&value);
         }
     }
+    const auto path = "json-reader-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json";
+    for (unsigned index = 0; index < documents.size(); ++index) {
+        CheckFile(path, documents[index], 0, index);
+    }
+    CheckFile(path, "", 0x80848101);
+    CheckFile(path, R"({"values":[1,)", 0x80848101);
+    CheckFile(path, std::string(4096, ' ') + documents[0], 0);
+    CheckFile(path, std::nullopt, 0x80848103);
     Require(_ZN3sce4Json11Initializer9terminateEv(&initializer) == 0);
     _ZN3sce4Json11InitializerD1Ev(&initializer);
 }
